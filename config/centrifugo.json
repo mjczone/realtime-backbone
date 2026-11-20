@@ -11,7 +11,8 @@
     "redis": {
       "address": [
         "redis://valkey:6379"
-      ]
+      ],
+      "detect_lost_writes": true
     }
   },
   "http_api": {

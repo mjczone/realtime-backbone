@@ -62,6 +62,38 @@ func TestLostWrites(t *testing.T) {
 	}
 }
 
+func TestCentrifugoResets(t *testing.T) {
+	restart := map[string]string{"run_id": "r2", "master_replid": "b", "master_replid2": noReplID}
+	failback := map[string]string{"run_id": "r1", "master_replid": "c", "master_replid2": "b"}
+	cases := []struct {
+		name             string
+		detect, withInfo bool
+		info             map[string]string
+		want             bool
+	}{
+		{"off, restart", false, false, restart, false},
+		{"off, failback", false, false, failback, false},
+		{"detect, restart", true, false, restart, true},
+		{"detect, failback", true, false, failback, false},
+		{"with info, restart", false, true, restart, true},
+		{"with info, failback", false, true, failback, true},
+	}
+	for _, c := range cases {
+		g := &Guard{detect: c.detect, withInfo: c.withInfo}
+		if got := g.centrifugoResets("r1:a", c.info); got != c.want {
+			t.Errorf("%s: centrifugoResets = %v, want %v", c.name, got, c.want)
+		}
+	}
+	g, err := NewGuard(testConfig(t, `{"engine":{"redis":{"detect_lost_writes":true}}}`,
+		map[string]string{"CENTRIFUGO_ENGINE_REDIS_DETECT_LOST_WRITES_WITH_INFO": "true"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !g.detect || !g.withInfo {
+		t.Fatalf("detect = %v, withInfo = %v", g.detect, g.withInfo)
+	}
+}
+
 func testGuard(t *testing.T, base string) (*Guard, rueidis.Client) {
 	t.Helper()
 	addr := os.Getenv("RTB_TEST_REDIS")
@@ -161,6 +193,14 @@ func TestGuardNewEpochs(t *testing.T) {
 	g.checkValkey(ctx, true)
 	if !exists(stream) {
 		t.Fatal("same server: history must stay")
+	}
+
+	g.detect = true
+	do(client.B().Del().Key(lock).Build())
+	do(client.B().Set().Key(g.serverKey()).Value("an-earlier-server:x").Build())
+	g.checkValkey(ctx, true)
+	if !exists(stream) || stored() != cur {
+		t.Fatal("detect_lost_writes, new server: history must stay and the server is stored")
 	}
 }
 
