@@ -13,7 +13,7 @@ Two cases need more than a reconnect. Centrifugo handles both, and the guard (be
 - **The new primary lost writes.** Replication is asynchronous, so a promoted replica can miss the last publications; a restart from AOF can miss the last second. Without detection the epoch survives and only the offsets go back, so new publications reuse offsets that clients already saw, and clients drop them as duplicates. With `engine.redis.detect_lost_writes` (on in our config), Centrifugo notices the restart or the promotion and starts a new epoch for every channel on that server. Clients get `recovered: false` and reload. The log says `redis lineage: new lineage token`. It can't tell whether writes were really lost, so it costs one reload per `replay` client after every failover or restart.
 - **Centrifugo stays connected to the old primary after it became a replica.** The first publish fails with `READONLY You can't write against a read only replica`. Centrifugo then drops its connections and reconnects to the new primary; the log says `READONLY reply, the server was demoted; reconnecting`. The failed publish is error code 100, which the publisher SDKs retry.
 
-Checked on Centrifugo v6.9.7 with Valkey 7.2 and 8.1, and on v6.10.3 with Valkey 7.2, 8.1 and Redis 7.4, with one Centrifugo node and a plain replica. Not checked yet: Sentinel, managed services, and several Centrifugo nodes.
+Checked on Centrifugo v6.9.7 with Valkey 7.2 and 8.1, and on v6.10.3 and v6.10.4 (with `detect_lost_writes` on) with Valkey 7.2, 8.1 and Redis 7.4, with one Centrifugo node and a plain replica. Not checked yet: Sentinel, managed services, and several Centrifugo nodes.
 
 ## The guard
 

@@ -1,6 +1,6 @@
 dependencies:
 - name: centrifugo
   repository: https://centrifugal.github.io/helm-charts
-  version: 13.7.2
-digest: sha256:36b3e9815fc622e07d541b79ac55a21b7b802182a96cae3aedcb80e338526f4a
-generated: "2026-11-11T19:36:22.258438325-06:00"
+  version: 13.7.3
+digest: sha256:005f0ebebc7de2e1eeeb2990a88650d6f947849e1d31410bf99711b3949f3624
+generated: "2026-12-03T23:53:44.493568405Z"
