@@ -53,12 +53,12 @@ Centrifugo needs Redis 6.2 or later. Valkey reports a compatible `redis_version`
 
 ## Failover
 
-With a replica and automatic failover, Centrifugo reconnects to the new primary on its own and clients recover what they missed. Centrifugo does not handle two cases; `realtime-doctor guard` does, as described in the [Valkey failover runbook](../runbooks/valkey-failover.md):
+With a replica and automatic failover, Centrifugo reconnects to the new primary on its own and clients recover what they missed. Two cases need more, as described in the [Valkey failover runbook](../runbooks/valkey-failover.md). Centrifugo handles both, and `realtime-doctor guard` is a backup:
 
-- The promoted replica missed the last writes, and clients are not told. The guard deletes the history after every failover, so clients reload.
-- Centrifugo stays connected to the old primary after it became a replica, and publishes fail with `READONLY`. The guard restarts Centrifugo.
+- The promoted replica missed the last writes. With `engine.redis.detect_lost_writes` (on in our config), Centrifugo starts new epochs after every failover or restart, so clients reload. Keep it on if you bring your own config. On Redis 6, Dragonfly and ElastiCache Serverless it only catches channels with subscribers at that moment. On Redis 6 the guard still resets the history.
+- Centrifugo is still connected to the old primary after it became a replica. The first publish fails with `READONLY`, and Centrifugo reconnects to the new primary.
 
-Test a failover on staging before going live: publish while the provider fails over, then check the backbone log for `new server with old data`, and that publishes work again.
+Test a failover on staging before going live: publish while the provider fails over, then check the backbone log for `new lineage token`, and that publishes work again.
 
 ## Results from managed services
 

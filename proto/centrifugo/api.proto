@@ -1,4 +1,4 @@
-// Copied unmodified from https://github.com/centrifugal/centrifugo/blob/v6.10.3/internal/apiproto/api.proto
+// Copied unmodified from https://github.com/centrifugal/centrifugo/blob/v6.10.4/internal/apiproto/api.proto
 // Copyright (c) Centrifugal Labs LTD and contributors. Licensed under the Apache License, Version 2.0.
 syntax = "proto3";
 

@@ -156,6 +156,48 @@ func TestRecoveryLimit(t *testing.T) {
 	}
 }
 
+func detectWarnings(rs []Result) int {
+	n := 0
+	for _, r := range rs {
+		if r.Status == Warn && strings.Contains(r.Detail, "detect_lost_writes") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestDetectLostWrites(t *testing.T) {
+	file := `{"engine":{"type":"redis"},"channel":{"namespaces":[{"name":"replay","history_size":10}]}}`
+	cases := []struct {
+		name string
+		file string
+		env  map[string]string
+		want int
+	}{
+		{"off", file, nil, 1},
+		{"on in the file", `{"engine":{"type":"redis","redis":{"detect_lost_writes":true}},"channel":{"namespaces":[{"name":"replay","history_size":10}]}}`, nil, 0},
+		{"on in env", file, map[string]string{"CENTRIFUGO_ENGINE_REDIS_DETECT_LOST_WRITES": "true"}, 0},
+		{"with info in env", file, map[string]string{"CENTRIFUGO_ENGINE_REDIS_DETECT_LOST_WRITES_WITH_INFO": "true"}, 0},
+		{"turned off in env", `{"engine":{"type":"redis","redis":{"detect_lost_writes":true}},"channel":{"namespaces":[{"name":"replay","history_size":10}]}}`,
+			map[string]string{"CENTRIFUGO_ENGINE_REDIS_DETECT_LOST_WRITES": "false"}, 1},
+		{"no history", `{"engine":{"type":"redis"}}`, nil, 0},
+		{"memory engine", `{"channel":{"namespaces":[{"name":"replay","history_size":10}]}}`, nil, 0},
+	}
+	for _, tc := range cases {
+		if got := detectWarnings(ConfigChecks(testConfig(t, tc.file, tc.env))); got != tc.want {
+			t.Errorf("%s: %d warnings, want %d", tc.name, got, tc.want)
+		}
+	}
+
+	repo, err := LoadConfig("../../config/centrifugo.json", func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := detectWarnings(ConfigChecks(repo)); got != 0 {
+		t.Errorf("config/centrifugo.json: %d detect_lost_writes warnings", got)
+	}
+}
+
 func TestEviction(t *testing.T) {
 	cases := map[string]Status{"allkeys-lru": Fail, "volatile-lru": Warn, "": Warn}
 	for policy, want := range cases {

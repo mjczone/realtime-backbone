@@ -62,6 +62,67 @@ func TestLostWrites(t *testing.T) {
 	}
 }
 
+func TestCentrifugoResets(t *testing.T) {
+	restart := map[string]string{"run_id": "r2", "master_replid": "b", "master_replid2": noReplID}
+	failback := map[string]string{"run_id": "r1", "master_replid": "c", "master_replid2": "b"}
+	cases := []struct {
+		name                     string
+		detect, withInfo         bool
+		info                     map[string]string
+		scriptCache, infoScripts bool
+		want                     bool
+	}{
+		{"off, restart", false, false, restart, true, true, false},
+		{"off, failback", false, false, failback, true, true, false},
+		{"detect, restart", true, false, restart, true, true, true},
+		{"detect, restart, no script cache", true, false, restart, false, true, false},
+		{"detect, failback", true, false, failback, true, true, false},
+		{"with info, restart", false, true, restart, true, true, true},
+		{"with info, restart, no script cache", false, true, restart, false, true, true},
+		{"with info, failback", false, true, failback, true, true, true},
+		{"with info, INFO refused in scripts, restart", false, true, restart, true, false, true},
+		{"with info, INFO refused in scripts, failback", false, true, failback, true, false, false},
+		{"with info, nothing supported", false, true, restart, false, false, false},
+	}
+	for _, c := range cases {
+		g := &Guard{detect: c.detect, withInfo: c.withInfo}
+		if got := g.centrifugoResets("r1:a", c.info, c.scriptCache, c.infoScripts); got != c.want {
+			t.Errorf("%s: centrifugoResets = %v, want %v", c.name, got, c.want)
+		}
+	}
+	g, err := NewGuard(testConfig(t, `{"engine":{"redis":{"detect_lost_writes":true}}}`,
+		map[string]string{"CENTRIFUGO_ENGINE_REDIS_DETECT_LOST_WRITES_WITH_INFO": "true"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !g.detect || !g.withInfo {
+		t.Fatalf("detect = %v, withInfo = %v", g.detect, g.withInfo)
+	}
+}
+
+func TestScriptCacheServer(t *testing.T) {
+	cases := []struct {
+		name  string
+		hello map[string]string
+		want  bool
+	}{
+		{"redis 7.4", map[string]string{"server": "redis", "version": "7.4.12", "id": "3"}, true},
+		{"redis 8", map[string]string{"server": "redis", "version": "8.2.1", "id": "3"}, true},
+		{"valkey 7.2", map[string]string{"server": "redis", "version": "7.2.15", "id": "3"}, true},
+		{"valkey 8.1", map[string]string{"server": "valkey", "version": "8.1.12", "id": "2"}, true},
+		{"redis 6.2", map[string]string{"server": "redis", "version": "6.2.24", "id": "3"}, false},
+		{"dragonfly", map[string]string{"server": "redis", "version": "7.4.0", "id": "3", "dragonfly_version": "v1.34"}, false},
+		{"elasticache serverless", map[string]string{"server": "redis", "version": "7.1.0", "id": "-1"}, false},
+		{"unknown server", map[string]string{"server": "other", "version": "9.0.0", "id": "3"}, false},
+		{"no HELLO", nil, false},
+	}
+	for _, c := range cases {
+		if got := scriptCacheServer(c.hello); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 func testGuard(t *testing.T, base string) (*Guard, rueidis.Client) {
 	t.Helper()
 	addr := os.Getenv("RTB_TEST_REDIS")
@@ -161,6 +222,15 @@ func TestGuardNewEpochs(t *testing.T) {
 	g.checkValkey(ctx, true)
 	if !exists(stream) {
 		t.Fatal("same server: history must stay")
+	}
+
+	g.detect = true
+	do(client.B().Del().Key(lock).Build())
+	do(client.B().Set().Key(g.serverKey()).Value("an-earlier-server:x").Build())
+	g.checkValkey(ctx, true)
+	scriptCache, _ := detectionSupport(ctx, client)
+	if exists(stream) != scriptCache || stored() != cur {
+		t.Fatalf("detect_lost_writes, new server: history kept = %v, want %v, and the server is stored", exists(stream), scriptCache)
 	}
 }
 

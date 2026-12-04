@@ -101,11 +101,20 @@ func ConfigChecks(c *Config) []Result {
 	if err != nil {
 		add(Warn, err.Error())
 	}
+	history := false
 	for _, ns := range namespaces {
 		if limit > 0 && ns.HistorySize > limit {
 			add(Warn, fmt.Sprintf("namespace %s keeps %d publications but client.recovery_max_publication_limit is %d: "+
 				"recovering more than %d fails with recovered: false", ns.Name, ns.HistorySize, limit, limit))
 		}
+		if ns.HistorySize > 0 {
+			history = true
+		}
+	}
+	if history && c.String("engine.type") == "redis" &&
+		!c.Bool("engine.redis.detect_lost_writes") && !c.Bool("engine.redis.detect_lost_writes_with_info") {
+		add(Warn, "engine.redis.detect_lost_writes is off: Centrifugo won't detect writes lost in a Valkey failover, "+
+			"only the guard will")
 	}
 
 	if len(out) == 0 {

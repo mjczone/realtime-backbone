@@ -23,22 +23,25 @@ const (
 	resetLockTTL    = 300
 )
 
-// Guard covers two Valkey failover cases Centrifugo does not handle itself:
+// Guard covers two Valkey failover cases:
 //   - A new server holds old data (a promoted replica, or a restart from AOF or RDB) and may have lost the
 //     last writes. The epoch survives, offsets go back, and clients drop new publications as duplicates.
-//     The guard deletes the history keys so every channel gets a new epoch and clients get recovered: false.
+//     The guard deletes the history keys so every channel gets a new epoch and clients get recovered: false,
+//     unless Centrifugo's detect_lost_writes already does it (see centrifugoResets).
 //   - Centrifugo stays connected to a primary that became a replica, and every write fails with READONLY.
 //     The guard sees Centrifugo's publishes fail while Valkey takes writes, and asks for a restart.
 type Guard struct {
-	targets []Target
-	prefix  string
-	baseURL string
-	apiURL  string
-	apiKey  string
-	channel string
-	http    *http.Client
-	log     func(string)
-	lastErr string
+	targets  []Target
+	detect   bool
+	withInfo bool
+	prefix   string
+	baseURL  string
+	apiURL   string
+	apiKey   string
+	channel  string
+	http     *http.Client
+	log      func(string)
+	lastErr  string
 }
 
 func NewGuard(c *Config) (*Guard, error) {
@@ -47,11 +50,13 @@ func NewGuard(c *Config) (*Guard, error) {
 		return nil, err
 	}
 	g := &Guard{
-		prefix:  c.String("engine.redis.prefix"),
-		apiKey:  c.String("http_api.key"),
-		baseURL: baseURL(c),
-		http:    &http.Client{Timeout: 3 * time.Second},
-		log:     func(s string) { fmt.Fprintln(os.Stderr, "realtime-doctor guard:", s) },
+		detect:   c.Bool("engine.redis.detect_lost_writes"),
+		withInfo: c.Bool("engine.redis.detect_lost_writes_with_info"),
+		prefix:   c.String("engine.redis.prefix"),
+		apiKey:   c.String("http_api.key"),
+		baseURL:  baseURL(c),
+		http:     &http.Client{Timeout: 3 * time.Second},
+		log:      func(s string) { fmt.Fprintln(os.Stderr, "realtime-doctor guard:", s) },
 	}
 	if g.prefix == "" {
 		g.prefix = "centrifugo"
@@ -121,6 +126,48 @@ func lostWrites(old string, info map[string]string) bool {
 	return info["master_replid"] != oldRepl && repl2 != "" && repl2 != noReplID
 }
 
+// centrifugoResets reports whether Centrifugo starts new epochs itself after this server change.
+// With detect_lost_writes it sees every new process (a restart or a promoted replica has none of its
+// scripts), but only on servers with scriptCache, and it can miss a failback to the same process. With
+// detect_lost_writes_with_info it sees every case if the server allows INFO in scripts (infoScripts),
+// else it works as detect_lost_writes.
+func (g *Guard) centrifugoResets(old string, info map[string]string, scriptCache, infoScripts bool) bool {
+	if g.withInfo && infoScripts {
+		return true
+	}
+	oldRun, _, _ := strings.Cut(old, ":")
+	return (g.detect || g.withInfo) && scriptCache && info["run_id"] != oldRun
+}
+
+// scriptCacheServer makes the same check as Centrifugo: Redis 7+ or Valkey, not Dragonfly (it sends scripts
+// to replicas, as Redis 6 does), and not behind a proxy (it gives no connection id).
+func scriptCacheServer(hello map[string]string) bool {
+	if hello["dragonfly_version"] != "" || (hello["server"] != "redis" && hello["server"] != "valkey") {
+		return false
+	}
+	if id, err := strconv.Atoi(hello["id"]); err != nil || id <= 0 {
+		return false
+	}
+	major, _, _ := strings.Cut(hello["version"], ".")
+	n, _ := strconv.Atoi(major)
+	return n >= 7
+}
+
+func detectionSupport(ctx context.Context, client rueidis.Client) (scriptCache, infoScripts bool) {
+	hello := map[string]string{}
+	if m, err := client.Do(ctx, client.B().Hello().Build()).AsMap(); err == nil {
+		for k, v := range m {
+			if s, err := v.ToString(); err == nil {
+				hello[k] = s
+			} else if n, err := v.AsInt64(); err == nil {
+				hello[k] = strconv.FormatInt(n, 10)
+			}
+		}
+	}
+	err := client.Do(ctx, client.B().Eval().Script("return redis.call('INFO', 'replication')").Numkeys(0).Build()).Error()
+	return scriptCacheServer(hello), err == nil
+}
+
 // checkValkey connects afresh, so the endpoint's name is looked up again. It reports whether every
 // target takes a write. With newEpochs, it also deletes history when a target is a new server with old data.
 func (g *Guard) checkValkey(ctx context.Context, newEpochs bool) bool {
@@ -175,6 +222,13 @@ func (g *Guard) checkTarget(ctx context.Context, t Target, newEpochs bool) bool 
 	if !lostWrites(old, info) {
 		client.Do(cctx, client.B().Set().Key(g.serverKey()).Value(cur).Build())
 		g.log(fmt.Sprintf("%s: new backlog on the same server (%s, was %s): history kept", t.Label, cur, old))
+		return true
+	}
+	scriptCache, infoScripts := detectionSupport(cctx, client)
+	if g.centrifugoResets(old, info, scriptCache, infoScripts) {
+		client.Do(cctx, client.B().Set().Key(g.serverKey()).Value(cur).Build())
+		client.Do(cctx, client.B().Del().Key(g.oldRunIDKey()).Build())
+		g.log(fmt.Sprintf("%s: new server with old data (%s, was %s): history kept, Centrifugo starts new epochs (detect_lost_writes)", t.Label, cur, old))
 		return true
 	}
 	g.newEpochs(ctx, client, t.Label, cur, old)

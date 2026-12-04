@@ -1,6 +1,6 @@
 # realtime-backbone Helm chart
 
-Wraps the upstream [`centrifugal/centrifugo`](https://github.com/centrifugal/helm-charts) chart (pinned to 13.7.2, Centrifugo 6.10.3) and points it at the `realtime-backbone` image. It adds:
+Wraps the upstream [`centrifugal/centrifugo`](https://github.com/centrifugal/helm-charts) chart (pinned to 13.7.3, Centrifugo 6.10.4) and points it at the `realtime-backbone` image. It adds:
 
 - the backbone config (namespaces, channel regexes, transports), copied from `config/centrifugo.json`
 - `realtime-doctor` as an init container, and as `helm test`
@@ -62,7 +62,7 @@ In `gateway.json`, use `"apiUrl": "http://realtime-backbone-internal:9000/api"`,
 
 The init container runs `realtime-doctor --mode warn`: it logs its checks and the pod starts anyway. Set `--mode strict` in `centrifugo.initContainers` to refuse to start on a failure. With strict, a Valkey outage during a rollout makes new pods wait until Valkey is back, which is the intended fail-fast behavior.
 
-The `realtime-guard` sidecar runs `realtime-doctor guard`, and Centrifugo's liveness probe runs `realtime-doctor live`. Together they cover two Valkey failover cases Centrifugo does not handle: history kept by a new primary that may have lost writes, and Centrifugo stuck on a demoted primary (`READONLY`). See `docs/runbooks/valkey-failover.md`. If you override `centrifugo.extraContainers` or `centrifugo.livenessProbe`, keep these two. Both reach Centrifugo at the config's `http_server.internal_port` (9000), so keep `centrifugo.servers.internal.port` at 9000.
+The `realtime-guard` sidecar runs `realtime-doctor guard`, and Centrifugo's liveness probe runs `realtime-doctor live`. Together they back up Centrifugo in two Valkey failover cases: history kept by a new primary that may have lost writes, and Centrifugo stuck on a demoted primary (`READONLY`). See `docs/runbooks/valkey-failover.md`. If you override `centrifugo.extraContainers` or `centrifugo.livenessProbe`, keep these two. Both reach Centrifugo at the config's `http_server.internal_port` (9000), so keep `centrifugo.servers.internal.port` at 9000.
 
 ## gRPC mTLS
 
